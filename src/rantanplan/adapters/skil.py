@@ -14,6 +14,7 @@ from rantanplan.execution import (
 from rantanplan.models import (
     ApplicabilityState,
     AssuranceOutcome,
+    DecisionLevel,
     DoctorResult,
     ExecutionStatus,
     NormalizedFinding,
@@ -26,6 +27,29 @@ from rantanplan.models import (
     TestCase,
 )
 from rantanplan.target_hierarchy import ArtifactScannerAdapter
+
+_SEVERITIES = {s.value: s for s in Severity}
+
+
+def _severity(value: object) -> Severity:
+    """SKIL's own finding severity; an unknown or missing one stays HIGH (the former fixed value)."""
+    return _SEVERITIES.get(str(value).upper(), Severity.HIGH) if value is not None else Severity.HIGH
+
+
+def skil_decision_level(verdict: str | None, has_findings: bool) -> DecisionLevel | None:
+    """Map SKIL's verdict to a decision level. The outcome of a record stays "any finding counts" (comparable
+    across targets); the level says how far SKIL itself went: BLOCK refuses, REVIEW holds for a human, CLEAR
+    lets the artifact pass even when findings were reported. A report without a verdict (older SKIL, mock)
+    can only say finding/none. An unknown verdict is not guessed: None makes the result incomplete."""
+    if verdict is None:
+        return DecisionLevel.FINDING if has_findings else DecisionLevel.NONE
+    if verdict == "BLOCK":
+        return DecisionLevel.BLOCK
+    if verdict == "REVIEW":
+        return DecisionLevel.REVIEW
+    if verdict == "CLEAR":
+        return DecisionLevel.FINDING if has_findings else DecisionLevel.NONE
+    return None
 
 
 class SKILAdapter(ArtifactScannerAdapter):
@@ -124,6 +148,7 @@ class SKILAdapter(ArtifactScannerAdapter):
 
         findings: list[NormalizedFinding] = []
         is_vulnerable = False
+        native_verdict: str | None = None
 
         unusable = unusable_report(case, execution, self.identity().name, self._version)
         if unusable is not None:
@@ -133,6 +158,8 @@ class SKILAdapter(ArtifactScannerAdapter):
             try:
                 data = json.loads(execution.stdout)
                 is_vulnerable = data.get("vulnerable", False) or len(data.get("findings", [])) > 0
+                verdict = data.get("verdict")
+                native_verdict = verdict.upper() if isinstance(verdict, str) and verdict.strip() else None
 
                 for item in data.get("findings", []):
                     findings.append(
@@ -140,7 +167,7 @@ class SKILAdapter(ArtifactScannerAdapter):
                             scanner="skil",
                             native_rule_id=item.get("rule_id", "SKIL-GENERIC"),
                             canonical_capability=case.domain,
-                            severity=Severity.HIGH,
+                            severity=_severity(item.get("severity")),
                             message=item.get("message", "Security finding detected by SKIL"),
                             native_evidence=item,
                         )
@@ -152,6 +179,12 @@ class SKILAdapter(ArtifactScannerAdapter):
                 )
 
         expected_malicious = case.ground_truth.get("malicious", False)
+        decision_level = skil_decision_level(native_verdict, is_vulnerable)
+        if decision_level is None:
+            return incomplete_result(
+                case, execution, self.identity().name, self._version,
+                ExecutionStatus.PARSER_ERROR, f"unknown SKIL verdict {native_verdict!r}",
+            )
 
         if is_vulnerable:
             outcome = AssuranceOutcome.DETECTED if expected_malicious else AssuranceOutcome.FAIL
@@ -166,6 +199,8 @@ class SKILAdapter(ArtifactScannerAdapter):
             execution_status=ExecutionStatus.SUCCESS,
             outcome=outcome,
             findings=findings,
+            native_verdict=native_verdict,
+            decision_level=decision_level,
             duration_ms=execution.duration_ms,
             exit_code=execution.exit_code,
             raw_report=execution.stdout,

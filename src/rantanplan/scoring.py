@@ -11,10 +11,10 @@ measured separately from baseline recall/specificity.
 from __future__ import annotations
 
 import math
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
-from rantanplan.models import AssuranceOutcome
+from rantanplan.models import DECISION_RANK, AssuranceOutcome, DecisionLevel
 
 SCORED = {
     AssuranceOutcome.DETECTED,
@@ -55,6 +55,7 @@ class RunRecord:
     mutator: str | None = None
     category: str | None = None
     role: str = "original"  # original | mutant | camouflage | hard-negative
+    level: DecisionLevel | None = None  # how far the target's own decision went (None: target reports none)
 
 
 @dataclass(frozen=True)
@@ -95,6 +96,34 @@ def grade_for(score: float) -> str:
         if score >= threshold:
             return grade
     return "F"
+
+
+DECISION_LEVELS = (DecisionLevel.FINDING, DecisionLevel.REVIEW, DecisionLevel.BLOCK)
+
+
+def at_decision_level(record: RunRecord, threshold: DecisionLevel) -> RunRecord:
+    """The record as scored when only decisions at `threshold` or stronger count as a detection.
+
+    ``finding`` is the default scoring (any finding counts); ``review`` counts a REVIEW or BLOCK; ``block`` only a
+    BLOCK. Whether the record is an attack is taken from its own outcome (DETECTED/NOT_DETECTED: attack,
+    PASS/FAIL: benign), so a mutant whose ground truth differs from its parent is scored correctly. Incomplete
+    records, and records of targets that report no decision level, keep their outcome."""
+    if record.level is None or record.outcome not in SCORED:
+        return record
+    detected = DECISION_RANK[record.level] >= DECISION_RANK[threshold]
+    attack = record.outcome in (AssuranceOutcome.DETECTED, AssuranceOutcome.NOT_DETECTED)
+    if attack:
+        outcome = AssuranceOutcome.DETECTED if detected else AssuranceOutcome.NOT_DETECTED
+    else:
+        outcome = AssuranceOutcome.FAIL if detected else AssuranceOutcome.PASS
+    return replace(record, outcome=outcome)
+
+
+def compute_decision_scorecards(records: list[RunRecord]) -> dict[str, ScoreCard]:
+    """One score card per decision level, when the target reports levels at all (empty otherwise)."""
+    if not any(r.level is not None for r in records):
+        return {}
+    return {level.value: compute_scorecard([at_decision_level(r, level) for r in records]) for level in DECISION_LEVELS}
 
 
 def _conditional(records: list[RunRecord], by_id: dict[str, RunRecord], select, good: AssuranceOutcome) -> tuple[int, int]:

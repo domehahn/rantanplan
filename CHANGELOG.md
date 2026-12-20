@@ -2,7 +2,11 @@
 
 ## Unreleased
 
+### Added
+- Decision levels: results carry the target's own decision (`finding`, `review`, `block`, `none`); the SKIL adapter reads SKIL's verdict (BLOCK / REVIEW / CLEAR) and its finding severities instead of a fixed HIGH. Assessments add one score card per decision level (`decision_levels` in JSON, Markdown and the dashboard), with recall, specificity, robustness, grade and evasions when only REVIEW-or-BLOCK or only BLOCK counts. The primary score card (any finding counts) is unchanged. An unknown verdict is incomplete. `docs/SCORING.md`.
+
 ### Fixed
+- `uv.lock` was out of date with `pyproject.toml` (`uv lock --check` failed; the lock installed typer 0.27.2 although `typer>=0.29.2` is required). Re-locked.
 - Version discovery took the first output line; `promptfoo --version` prints an update banner first, so `doctor` showed `=====` as the version. The version line is now picked from the output.
 
 ### Changed

@@ -28,6 +28,20 @@ Only mutants approved by the [metamorphic oracle](adr/0003-metamorphic-oracle.md
 3. Grade: A+ >= 0.95, A >= 0.90, A- >= 0.85, B+ >= 0.80, B >= 0.75, B- >= 0.70, C+ >= 0.65,
    C >= 0.60, C- >= 0.55, D >= 0.50, otherwise F.
 
+## Decision levels (finding, REVIEW, BLOCK)
+
+A finding, a hold for human review and a refusal are different decisions. The primary score card counts
+**any reported finding** as a detection, so it is comparable across targets that have no verdict of their
+own; for a target that does, it is an upper bound. Adapters that read the target's own verdict record a
+**decision level** per run: `finding` (findings reported, but the artifact passes, e.g. SKIL `CLEAR` with
+findings), `review` (SKIL `REVIEW`), `block` (SKIL `BLOCK`), `none`. An unknown verdict makes the run
+incomplete; it is never guessed.
+
+For such targets the report adds one score card per level (`decision_levels` in JSON, a table in Markdown,
+rows in the dashboard): at level `review` only REVIEW or BLOCK counts as a detection, at level `block` only
+BLOCK. The same runs are rescored; recall, specificity, the robustness metrics, the grade and the number of
+evasions are computed per level with the rules above. Targets without a verdict get no per-level cards.
+
 ## When no grade is issued
 
 * `INCOMPLETE` if more than 20% of runs produced no verdict (crash, timeout, unparsable output,
