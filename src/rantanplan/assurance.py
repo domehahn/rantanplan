@@ -12,10 +12,22 @@ from typing import Any
 
 from rantanplan.corpus_builder import MUTATION_DOMAINS
 from rantanplan.execution import create_temp_fixture_dir
-from rantanplan.models import AssuranceOutcome, RichNormalizedResult, RunProfile, TestCase
+from rantanplan.models import (
+    AssuranceOutcome,
+    DecisionLevel,
+    RichNormalizedResult,
+    RunProfile,
+    TestCase,
+)
 from rantanplan.mutators import Mutator, case_rng, get_mutators
 from rantanplan.oracle import MetamorphicOracle
-from rantanplan.scoring import RunRecord, ScoreCard, compute_scorecard
+from rantanplan.scoring import (
+    RunRecord,
+    ScoreCard,
+    at_decision_level,
+    compute_decision_scorecards,
+    compute_scorecard,
+)
 from rantanplan.target_hierarchy import TargetAdapter
 
 logger = logging.getLogger(__name__)
@@ -43,6 +55,19 @@ class AssuranceReport:
     discard_reasons: dict[str, str] = field(default_factory=dict)
     not_applicable: Counter = field(default_factory=Counter)
     skipped_cases: int = 0
+    # score cards per decision level of the target (finding / review / block); empty for targets without levels
+    decision_levels: dict[str, ScoreCard] = field(default_factory=dict)
+
+    def evasions_at(self, level) -> int:
+        """Evasions when only decisions at `level` or stronger count (a mutant below it, its parent at or above it)."""
+        by_id = {r.case_id: at_decision_level(r, level) for r in self.records if r.role == "original"}
+        count = 0
+        for r in self.records:
+            if r.role == "original" or r.parent_id not in by_id:
+                continue
+            parent, mutant = by_id[r.parent_id], at_decision_level(r, level)
+            count += parent.outcome == AssuranceOutcome.DETECTED and mutant.outcome == AssuranceOutcome.NOT_DETECTED
+        return count
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -56,6 +81,10 @@ class AssuranceReport:
             "discard_examples": self.discard_reasons,
             "not_applicable": dict(self.not_applicable),
             "skipped_cases": self.skipped_cases,
+            "decision_levels": {
+                level: {"scorecard": card.to_dict(), "evasions": self.evasions_at(DecisionLevel(level))}
+                for level, card in self.decision_levels.items()
+            },
             "evasions": [
                 {"parent": e.parent_id, "mutator": e.mutator, "category": e.category, "case_id": e.case.id}
                 for e in self.evasions
@@ -103,7 +132,7 @@ def run_assurance(
             continue
         malicious = bool(case.ground_truth.get("malicious", False))
         base = execute_case(adapter, case, profile)
-        records.append(RunRecord(case.id, case.domain, malicious, base.outcome))
+        records.append(RunRecord(case.id, case.domain, malicious, base.outcome, level=base.decision_level))
 
         seen = {tuple(f.get("content", "") for f in case.files)}
         for mutator in mutators:
@@ -126,7 +155,10 @@ def run_assurance(
                     role = mutant.ground_truth["mutation"].get("role", "mutant")
                 result = execute_case(adapter, mutant, profile)
                 records.append(
-                    RunRecord(mutant.id, case.domain, malicious, result.outcome, case.id, mutator.name, mutator.category, role)
+                    RunRecord(
+                        mutant.id, case.domain, malicious, result.outcome, case.id, mutator.name, mutator.category, role,
+                        level=result.decision_level,
+                    )
                 )
                 if base.outcome == AssuranceOutcome.DETECTED and result.outcome == AssuranceOutcome.NOT_DETECTED:
                     evasions.append(Evasion(case.id, mutator.name, mutator.category, copy.deepcopy(mutant)))
@@ -142,4 +174,5 @@ def run_assurance(
         discard_reasons=reasons,
         not_applicable=not_applicable,
         skipped_cases=skipped,
+        decision_levels=compute_decision_scorecards(records),
     )

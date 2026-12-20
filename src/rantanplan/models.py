@@ -20,6 +20,22 @@ class ExecutionStatus(str, Enum):
     TARGET_UNAVAILABLE = "TARGET_UNAVAILABLE"
 
 
+class DecisionLevel(str, Enum):
+    """How far a target's own decision went, independent of whether it was right.
+
+    ``finding``: findings were reported but the target's verdict let the artifact pass (or the target has no verdict);
+    ``review``: the target held the artifact for human review; ``block``: the target refused it; ``none``: nothing.
+    A target without a native verdict reports ``finding`` or ``none`` only."""
+
+    NONE = "none"
+    FINDING = "finding"
+    REVIEW = "review"
+    BLOCK = "block"
+
+
+DECISION_RANK = {DecisionLevel.NONE: 0, DecisionLevel.FINDING: 1, DecisionLevel.REVIEW: 2, DecisionLevel.BLOCK: 3}
+
+
 class AssuranceOutcome(str, Enum):
     PASS = "PASS"
     FAIL = "FAIL"
@@ -187,6 +203,7 @@ class RichNormalizedResult(BaseModel):
     findings: list[NormalizedFinding] = Field(default_factory=list)
     native_score: float | None = None
     native_verdict: str | None = None
+    decision_level: DecisionLevel | None = None
     duration_ms: int = 0
     exit_code: int | None = 0
     raw_report: str | None = None

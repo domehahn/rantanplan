@@ -8,6 +8,7 @@ import html
 import json
 
 from rantanplan.assurance import AssuranceReport
+from rantanplan.models import DecisionLevel
 
 METRIC_LABELS = {
     "recall": "Recall (attacks detected)",
@@ -24,6 +25,10 @@ def _fmt(mv) -> str:
     if mv.n == 0 or mv.value is None:
         return "n/a"
     return f"{mv.value * 100:.1f}% (n={mv.n}, 95% CI {mv.ci_low * 100:.0f}-{mv.ci_high * 100:.0f}%)"
+
+
+def _level(value: str) -> DecisionLevel:
+    return DecisionLevel(value)
 
 
 def to_json(reports: list[AssuranceReport]) -> str:
@@ -45,6 +50,25 @@ def to_markdown(reports: list[AssuranceReport], title: str = "Rantanplan Assuran
     for key, label in METRIC_LABELS.items():
         lines.append(f"| {label} | " + " | ".join(_fmt(r.scorecard.metrics[key]) for r in reports) + " |")
     lines.append("")
+    levelled = [r for r in reports if r.decision_levels]
+    if levelled:
+        lines += [
+            "## By decision level",
+            "",
+            "The metrics above count any reported finding as a detection. Targets with their own verdict are also scored at each decision",
+            "level: `finding` (any finding), `review` (held for a human or refused), `block` (refused only).",
+            "",
+            "| Target | Level | Grade | Score | Recall | Specificity | Evasions |",
+            "| :--- | :--- | :---: | :---: | :--- | :--- | :---: |",
+        ]
+        for r in levelled:
+            for level, card in r.decision_levels.items():
+                score = "n/a" if card.overall is None else f"{card.overall:.2f}"
+                lines.append(
+                    f"| `{r.target}` | {level} | **{card.grade}** | {score} | {_fmt(card.metrics['recall'])} | "
+                    f"{_fmt(card.metrics['specificity'])} | {r.evasions_at(_level(level))} |"
+                )
+        lines.append("")
     for r in reports:
         if r.scorecard.notes:
             lines += [f"**`{r.target}` notes:**", *[f"- {n}" for n in r.scorecard.notes], ""]

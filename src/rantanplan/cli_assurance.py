@@ -66,6 +66,20 @@ def _print_summary(console: Console, reports: list[AssuranceReport]) -> None:
             cells.append("n/a" if mv.n == 0 or mv.value is None else f"{mv.value * 100:.0f}% (n={mv.n})")
         table.add_row(label, *cells)
     table.add_row("Evasions found", *[str(len(r.evasions)) for r in reports])
+    # targets with their own verdict: the same run scored at each decision level (finding / review / block)
+    for level in ("finding", "review", "block"):
+        if not any(level in r.decision_levels for r in reports):
+            continue
+        cells = []
+        for r in reports:
+            card = r.decision_levels.get(level)
+            if card is None:
+                cells.append("n/a")
+                continue
+            rec, spec = card.metrics["recall"], card.metrics["specificity"]
+            pct = lambda m: "n/a" if m.value is None else f"{m.value * 100:.0f}%"
+            cells.append(f"{card.grade} recall {pct(rec)} spec {pct(spec)}")
+        table.add_row(f"At decision level '{level}'", *cells)
     table.add_row("Mutants rejected by oracle", *[str(sum(r.discarded.values())) for r in reports])
     table.add_row("Incomplete runs", *[str(r.scorecard.incomplete) for r in reports])
     console.print(table)
